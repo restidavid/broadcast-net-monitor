@@ -6,66 +6,116 @@
 <style>
 :root {
     color-scheme: dark;
-    font-family: Inter, system-ui, sans-serif;
-    color: #eef5fa;
-    background: #0b141d;
-    --surface: #121f2b;
-    --line: #324659;
-    --muted: #bacbd8;
-    --accent: #52c9fa;
-    --online: #7ce2ab;
-    --offline: #ffa4a4;
-    --warning: #f5d381;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    background: #0b1016;
+    color: #f1f5f9;
+    --surface: #121a23;
+    --control: #161f2a;
+    --line: #2a3948;
+    --muted: #a9bacb;
+    --accent: #7dcfff;
+    --online: #82dfb3;
+    --offline: #ff9f98;
+    --warning: #f5ce81;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; }
-main { max-width: 1240px; margin: auto; padding: clamp(16px, 4vw, 48px); }
-header { border-bottom: 1px solid var(--line); padding: 8px 0 20px; }
-h1 { font: 900 clamp(24px, 4vw, 38px)/1.2 Barlow, system-ui, sans-serif; margin: 8px 0; }
-h2 { font-size: 16px; margin: 0; }
+main, .topbar-inner { max-width: 1320px; margin: auto; padding-inline: clamp(18px, 4vw, 56px); }
+.topbar { border-bottom: 1px solid var(--line); background: #10171f; }
+.topbar-inner, nav { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+.topbar-inner { min-height: 58px; justify-content: space-between; padding-block: 10px; }
+.brand, nav a { text-decoration: none; }
+.brand { color: inherit; font-size: 14px; font-weight: 650; }
+.brand::before { content: ""; display: inline-block; width: 9px; height: 9px; background: var(--accent); margin-right: 10px; transform: rotate(45deg); }
+nav { gap: clamp(12px, 2.5vw, 28px); }
+nav a { color: var(--muted); font-size: 13px; }
+nav a:hover { color: var(--accent); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 34%); align-items: end; gap: 20px; padding-block: clamp(28px, 5vw, 56px) 22px; }
+h1 { margin: 0; font-size: clamp(32px, 5vw, 60px); line-height: 1.04; letter-spacing: -.055em; font-weight: 680; max-width: 15ch; }
+h2 { margin: 0; font-size: 18px; letter-spacing: -.025em; font-weight: 650; }
 p { margin: 0; color: var(--muted); }
-#connection { font-size: 13px; }
-.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 20px 0; }
-.summary > span { border: 1px solid var(--line); background: var(--surface); padding: 12px; border-radius: 8px; font-size: 13px; }
-.summary strong { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
-section { margin-bottom: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
-label { font-size: 13px; }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-input, select { margin-left: 8px; padding: 6px; background: #0b141d; color: inherit; border: 1px solid #6f879b; border-radius: 4px; font: inherit; }
+.connection-panel { border-left: 1px solid var(--line); padding: 4px 0 4px 18px; overflow-wrap: anywhere; }
+#connection, #incident-alert { font-size: 13px; line-height: 1.5; }
+#incident-alert { margin-top: 6px; }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); margin-bottom: 24px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; gap: 1px; background: var(--line); }
+.summary > span { background: var(--surface); padding: 14px 16px; font-size: 12px; }
+.summary strong { display: block; color: #f1f5f9; font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+section { min-width: 0; margin-bottom: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 16px; flex-wrap: wrap; }
+label { color: var(--muted); font-size: 12px; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+input, select, button { min-height: 34px; padding: 6px 9px; background: var(--control); color: #f1f5f9; border: 1px solid #53697d; border-radius: 6px; font: inherit; font-size: 13px; }
+input, select { margin-left: 6px; }
+button { cursor: pointer; }
+button:not(:disabled):hover { border-color: var(--accent); }
+button:disabled { opacity: .65; cursor: wait; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .scroll { overflow: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; white-space: nowrap; }
 th, td { padding: 10px 16px; border-top: 1px solid var(--line); }
-th { color: var(--muted); font-weight: 600; background: #192b3a; }
-td:nth-child(3), td:nth-child(5), time { font-family: ui-monospace, monospace; }
+th { color: var(--muted); font-size: 12px; font-weight: 600; background: #0f1720; position: sticky; top: 0; }
+tbody tr:hover { background: #16212d; }
+#devices td:first-child { font-weight: 600; }
+#devices td:nth-child(3), #devices td:last-child, #incidents td:last-child, time, #neighbors li { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .online { color: var(--online); }
 .offline, .error { color: var(--offline); }
 .checking { color: var(--warning); }
 .pending { color: var(--muted); }
 td.online::before, td.offline::before, td.error::before, td.checking::before, td.pending::before {
-    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: currentColor;
+    content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: currentColor;
 }
 .history { max-height: 280px; }
-#incident-alert { padding-top: 8px; font-size: 13px; }
-button { font: inherit; color: inherit; background: #192b3a; border: 1px solid #6f879b; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
-#latency-panel { padding: 0 16px 12px; }
-#latency-panel h3 { font-size: 14px; margin: 0 0 8px; }
-#latency-chart { display: block; width: 100%; max-width: 720px; height: auto; margin: 8px 0; }
-#neighbor-status { padding: 0 16px 12px; font-size: 13px; }
-#device-summary { padding: 0 16px 12px; font-size: 13px; }
+#latency-panel { margin: 0 16px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #0f1720; }
+#latency-panel h3 { font-size: 13px; margin: 0 0 4px; }
+#latency-summary { font-size: 12px; }
+#latency-chart { display: block; width: 100%; max-width: 720px; height: auto; margin-top: 8px; }
+#neighbor-status, #device-summary { padding: 0 16px 12px; font-size: 13px; }
 #neighbors, ol { list-style: none; padding: 0; margin: 0; }
 li { padding: 8px 16px; border-top: 1px solid var(--line); font-size: 13px; }
 time { color: var(--muted); margin-right: 12px; }
+@media (max-width: 760px) {
+    .detail-grid, .hero { grid-template-columns: minmax(0, 1fr); }
+    .detail-grid { gap: 0; }
+}
+
+#target-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; padding: 0 16px 16px; align-items: end; }
+#target-form label { display: grid; gap: 5px; min-width: 0; }
+#target-form input, #target-form select { margin: 0; width: 100%; }
+#target-feedback { padding: 0 16px 12px; min-height: 28px; }
+.tv { min-height: 100vh; padding: clamp(18px, 4vw, 66px); background: #0b1016; }
+.tv-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+.tv-toolbar h1 { max-width: none; font-size: clamp(26px, 4vw, 65px); }
+.tv-toolbar a { color: var(--accent); }
+#tv-alert { margin-block: 20px; padding: 14px 20px; border: 2px solid #3d586b; border-radius: 12px; font-size: clamp(22px, 3.5vw, 54px); font-weight: 700; overflow-wrap: anywhere; }
+#tv-alert.alarm { background: #361319; color: #ffe6e4; border-color: #fa6865; animation: breathe 4s ease-in-out infinite; }
+@keyframes breathe { 50% { background: #681c25; border-color: #ffaba5; box-shadow: 0 0 36px #c6383d55; } }
+@media (prefers-reduced-motion: reduce) { #tv-alert.alarm { animation: none; } }
+#tv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.tv-device { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 16px; overflow-wrap: anywhere; }
+.tv-device strong { display: block; color: #f1f5f9; font-size: clamp(20px, 2.5vw, 38px); }
+.tv-device span { display: block; margin-top: 6px; font-size: clamp(16px, 2vw, 30px); }
+
 </style>
-<main>
-<header>
+<header class="topbar" id="normal-nav">
+<div class="topbar-inner">
+<a class="brand" href="#overview">Broadcast Monitor</a>
+<nav aria-label="Dashboard sections">
+<a href="#inventory">Devices</a><a href="#device-detail">Incidents</a><a href="#local-neighbors">Neighbors</a><a href="#telemetry">SNMP</a><a href="#status-history">History</a><a href="#target-editor" id="targets-nav" hidden>Targets</a><a href="?view=tv">TV mode</a>
+</nav>
+</div>
+</header>
+<main id="overview">
+<header class="hero">
 <h1>Broadcast Network Monitor</h1>
+<div class="connection-panel">
 <p id="connection" role="status">Connecting…</p>
 <p id="incident-alert" role="status" hidden></p>
+</div>
 </header>
 <div class="summary" id="summary"></div>
-<section>
+<section id="inventory">
 <div class="toolbar">
 <h2>Devices</h2>
 <div class="filters">
@@ -79,7 +129,8 @@ time { color: var(--muted); margin-right: 12px; }
 <tbody id="devices"></tbody>
 </table></div>
 </section>
-<section>
+<div class="detail-grid">
+<section id="device-detail">
 <div class="toolbar"><h2>Device incidents</h2>
 <label>Device<select id="incident-device"><option value="">Select a device</option></select></label></div>
 <p id="device-summary">Select a device to see outages and recoveries.</p>
@@ -95,12 +146,13 @@ time { color: var(--muted); margin-right: 12px; }
 </table>
 </div>
 </section>
-<section>
+<section id="local-neighbors">
 <div class="toolbar"><h2>Local neighbors</h2><button id="load-neighbors" type="button">Read neighbor table</button></div>
 <p id="neighbor-status" role="status">Review unconfigured IPv4 neighbors already known to this host.</p>
 <ul id="neighbors"></ul>
 </section>
-<section>
+</div>
+<section id="telemetry">
 <div class="toolbar"><h2>SNMP logs</h2>
 <label>Device<select id="snmp-device"><option value="">All devices</option></select></label></div>
 <div class="scroll history" tabindex="0" role="region" aria-label="SNMP logs">
@@ -110,15 +162,50 @@ time { color: var(--muted); margin-right: 12px; }
 </table>
 </div>
 </section>
-<section>
+<section id="status-history">
 <div class="toolbar"><h2>Status history</h2><p id="history-warning" role="status"></p></div>
 <div class="scroll history" tabindex="0" role="region" aria-label="Status events"><ol id="events"></ol></div>
 </section>
+<section id="target-editor" hidden>
+<div class="toolbar"><h2>Monitor targets</h2><label>Target<select id="target-choice"><option value="">Add a target</option></select></label></div>
+<form id="target-form">
+<label>Name<input id="target-name" required maxlength="253"></label>
+<label>IP or hostname<input id="target-host" required maxlength="253"></label>
+<label>Group<input id="target-group" required maxlength="253"></label>
+<label>Check<select id="target-method"><option value="icmp">ICMP</option><option value="tcp">TCP</option></select></label>
+<label id="target-port-label" hidden>TCP port<input id="target-port" type="number" min="1" max="65535" disabled></label>
+<button type="submit">Save target</button>
+</form>
+<p id="target-feedback" role="status"></p>
+</section>
 </main>
+<div class="tv" id="tv" hidden>
+<div class="tv-toolbar"><h1>Broadcast Network Monitor</h1><div><a href="./">Dashboard</a> <button id="fullscreen" type="button">Full screen</button></div></div>
+<p id="tv-time"></p>
+<div id="tv-alert" role="status">Waiting for monitor</div>
+<div id="tv-grid"></div>
+</div>
 <script>
 const byId = id => document.getElementById(id);
 const labels = {online:'Online', offline:'Offline', checking:'Retrying', pending:'Pending', error:'Probe error'};
 let latest;
+const tvMode = new URLSearchParams(location.search).get('view') === 'tv';
+byId('tv').hidden = !tvMode;
+byId('overview').hidden = tvMode;
+byId('normal-nav').hidden = tvMode;
+const fullscreenButton = byId('fullscreen');
+fullscreenButton.hidden = !document.fullscreenEnabled;
+fullscreenButton.addEventListener('click', async () => {
+    try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+    } catch {
+        fullscreenButton.textContent = 'Full screen unavailable';
+    }
+});
+document.addEventListener('fullscreenchange', () => {
+    fullscreenButton.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+});
 for (const [key, label] of Object.entries(labels)) {
     byId('status').add(new Option(label, key));
 }
@@ -215,7 +302,8 @@ function renderIncidents() {
         const duration = [Math.floor(seconds / 3600) + 'h', Math.floor(seconds / 60) % 60 + 'm', seconds % 60 + 's'].join(' ');
         const row = element('tr', '');
         row.append(element('td', new Date(item.started).toLocaleString()),
-            element('td', item.recovered ? new Date(item.recovered).toLocaleString() : 'Outage open', item.recovered ? '' : 'offline'),
+            element('td', item.retired ? 'Target changed · ' + new Date(item.recovered).toLocaleString()
+                : item.recovered ? new Date(item.recovered).toLocaleString() : 'Outage open', item.recovered ? '' : 'offline'),
             element('td', duration));
         return row;
     });
@@ -260,11 +348,90 @@ function renderSnmp() {
 
 byId('snmp-device').addEventListener('change', () => { if (latest) renderSnmp(); });
 
+function renderTV(data) {
+    const outageNames = new Set((data.incidents ?? []).filter(item => !item.recovered).map(item => item.name));
+    const offline = data.devices.filter(device => device.status === 'offline' || outageNames.has(device.name));
+    const attention = data.devices.filter(device => device.status !== 'online');
+    const alert = byId('tv-alert');
+    const message = offline.length ? 'Offline · ' + offline.map(device => device.name).join(', ')
+        : !data.devices.length ? 'No targets configured'
+        : attention.length ? `${attention.length} awaiting checks or needing attention` : 'All targets online';
+    alert.classList.toggle('alarm', offline.length > 0);
+    if (alert.textContent !== message) alert.textContent = message;
+    byId('tv-time').textContent = (data.demo ? 'Demo · ' : '') + (data.updated
+        ? 'Last check ' + new Date(data.updated).toLocaleTimeString() : 'Waiting for first check');
+    const priority = {offline: 0, error: 1, checking: 2, pending: 3, online: 4};
+    const devices = [...data.devices].sort((a, b) => priority[a.status] - priority[b.status]);
+    byId('tv-grid').replaceChildren(...devices.map(device => {
+        const card = element('div', '', 'tv-device');
+        card.append(element('strong', device.name), element('span', labels[device.status], device.status));
+        return card;
+    }));
+}
+
+const targetChoice = byId('target-choice');
+const targetMethod = byId('target-method');
+function updateTargetMethod() {
+    const tcp = targetMethod.value === 'tcp';
+    byId('target-port-label').hidden = !tcp;
+    byId('target-port').disabled = !tcp;
+    byId('target-port').required = tcp;
+}
+targetMethod.addEventListener('change', updateTargetMethod);
+targetChoice.addEventListener('change', () => {
+    const target = latest.devices.find(device => device.name === targetChoice.value);
+    byId('target-name').value = target?.name ?? '';
+    byId('target-name').readOnly = Boolean(target);
+    byId('target-host').value = target?.host ?? '';
+    byId('target-group').value = target?.group ?? '';
+    targetMethod.value = target?.port ? 'tcp' : 'icmp';
+    byId('target-port').value = target?.port ?? '';
+    byId('target-feedback').textContent = '';
+    updateTargetMethod();
+});
+byId('target-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    const feedback = byId('target-feedback');
+    button.disabled = true;
+    feedback.textContent = 'Saving…';
+    try {
+        const response = await fetch('/api/targets', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                name: byId('target-name').value, host: byId('target-host').value,
+                group: byId('target-group').value, editing: Boolean(targetChoice.value),
+                port: targetMethod.value === 'tcp' ? byId('target-port').valueAsNumber : null
+            })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to save target');
+        feedback.textContent = latest.demo ? 'Saved for this demo session' : 'Saved';
+    } catch (error) {
+        feedback.textContent = error.message || 'Unable to save target';
+    } finally {
+        button.disabled = false;
+    }
+});
+
 function render(data) {
     latest = data;
+    if (tvMode) {
+        renderTV(data);
+        return;
+    }
+    byId('target-editor').hidden = !data.editor;
+    byId('targets-nav').hidden = !data.editor;
+    const names = data.devices.map(device => device.name).sort();
+    if (JSON.stringify(names) !== JSON.stringify(Array.from(targetChoice.options).slice(1).map(option => option.value))) {
+        const selectedTarget = targetChoice.value;
+        targetChoice.replaceChildren(new Option('Add a target', ''), ...names.map(name => new Option(name, name)));
+        if (names.includes(selectedTarget)) targetChoice.value = selectedTarget;
+    }
     const configured = new Set(data.devices.map(device => device.name));
     const open = (data.incidents ?? []).filter(item => !item.recovered && configured.has(item.name));
-    const recovered = (data.incidents ?? []).find(item => item.recovered && configured.has(item.name));
+    const recovered = (data.incidents ?? []).find(item => item.recovered && !item.retired && configured.has(item.name));
     const alert = byId('incident-alert');
     const message = open.length
         ? 'Outage open · ' + open.map(item => item.name).join(', ')
@@ -331,6 +498,11 @@ async function refresh() {
         render(await response.json());
     } catch {
         byId('connection').textContent = 'Monitor unavailable · displayed data may be stale';
+        if (tvMode) {
+            byId('tv-alert').textContent = 'Monitor unavailable';
+            byId('tv-alert').classList.remove('alarm');
+            byId('tv-time').textContent = 'Displayed device states may be stale';
+        }
     } finally {
         setTimeout(refresh, 2000);
     }

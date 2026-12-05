@@ -2,12 +2,14 @@
 
 Lightweight reachability dashboard for a Raspberry Pi or Linux host on a broadcast network. Group switches, encoders, replay stations and audio gear by role. Checks run in parallel, and a configurable retry count filters brief interruptions.
 
+**New to Raspberry Pi or Linux?** Start with the [Spanish installation and networking guide](docs/INSTALACION-ES.md). It covers VLANs, routing, SSH access, your first target, TV mode, and troubleshooting.
+
 ## Try the demo
 
 On Raspberry Pi OS or Debian:
 
 ```sh
-sudo apt install python3-venv iputils-ping iproute2
+sudo apt install python3 python3-venv iputils-ping iproute2 unzip
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python monitor.py --demo
@@ -29,7 +31,13 @@ Replace the documentation IPs in `devices.yaml` with the addresses reachable fro
 
 Use `--discover` to print IPv4 candidates from the Linux neighbor table. It sees addresses already learned on local links and does not actively scan. Review candidates and add the desired devices to your YAML. Restart after editing the config.
 
-The dashboard and JSON endpoint are read-only and listen on localhost by default. For remote access from a laptop, run `ssh -L 8080:127.0.0.1:8080 user@raspberrypi` and then open http://127.0.0.1:8080 on the laptop. A custom bind is available through `--listen` for trusted management networks. The app has no login or TLS. Distribute sample settings only.
+The dashboard listens on localhost by default. The target editor is available on the loopback listener. For remote access from a laptop, run `ssh -L 8080:127.0.0.1:8080 user@raspberrypi` and then open http://127.0.0.1:8080 on the laptop. A custom bind is available through `--listen` for trusted management networks. The app has no login or TLS. Distribute sample settings only.
+
+## Edit targets and display TV mode
+
+Open **Targets** from the local dashboard to add a named target or change its address, group, and ICMP/TCP check. Changes apply at the next poll and persist in the history database. Saved web entries override YAML entries with the same name. Device names remain stable so their history stays linked. Changing an endpoint during an outage closes the old entry as “Target changed”. Demo changes are temporary. LAN listeners keep the editor disabled.
+
+Open **TV mode** for large device states and a full-screen control. A confirmed outage slowly pulses red. Browsers configured for reduced motion show a steady red alert.
 
 ## Dashboard and history
 
@@ -39,7 +47,7 @@ The most recent 100 status changes are stored in SQLite beside the configuration
 
 Select a device under **Device incidents** to see when an outage was confirmed, when the next successful check was recorded, and the elapsed time. Probe errors and retries leave an open incident open. The monitor retains all open incidents and the last 100 completed incidents in the same SQLite file. Incident tracking starts with v0.3.0. Previously recorded status events remain visible in Status history.
 
-The selected device also shows the last 60 checks as a latency trend. Failed checks leave gaps and trend data resets on restart. In **Local neighbors**, use **Read neighbor table** to review unconfigured IPv4 addresses the Linux host already knows. Discovery is passive and adding a device still requires editing the YAML configuration. Demo mode uses sample neighbors.
+The selected device also shows the last 60 checks as a latency trend. Failed checks leave gaps and trend data resets on restart. In **Local neighbors**, use **Read neighbor table** to review unconfigured IPv4 addresses the Linux host already knows. Discovery is passive. Add devices through Targets or YAML. Demo mode uses sample neighbors.
 
 ## SNMP logs
 
@@ -77,7 +85,7 @@ For legacy devices using v2c, use `defVersion 2c` and `defCommunity` with a read
 From the extracted project directory after configuring your real targets:
 
 ```sh
-sudo useradd --system --no-create-home broadcast-monitor
+id broadcast-monitor >/dev/null 2>&1 || sudo useradd --system --no-create-home broadcast-monitor
 sudo install -d /opt/broadcast-net-monitor /etc/broadcast-net-monitor
 sudo install -m 644 monitor.py dashboard.html devices.example.yaml requirements.txt /opt/broadcast-net-monitor/
 sudo install -o root -g broadcast-monitor -m 640 devices.yaml /etc/broadcast-net-monitor/devices.yaml
@@ -89,6 +97,25 @@ sudo systemctl enable --now broadcast-net-monitor
 ```
 
 Check service logs with `journalctl -u broadcast-net-monitor`. If it reports probe errors for ICMP, verify the service user can run `ping` on the target OS. For configuration changes, edit `/etc/broadcast-net-monitor/devices.yaml` and restart the service. The service stores its last 100 status changes in /var/lib/broadcast-net-monitor/history.sqlite3.
+
+## Upgrade an existing installation
+
+Download and extract the new release. From its project directory, stop the service and back up its SQLite database and YAML configuration before replacing the application:
+
+```sh
+sudo systemctl stop broadcast-net-monitor
+backup=$(sudo mktemp -d /var/backups/broadcast-net-monitor.XXXXXX)
+sudo cp -a /etc/broadcast-net-monitor/devices.yaml "$backup/"
+sudo cp -a /var/lib/broadcast-net-monitor/. "$backup/"
+sudo install -m 644 monitor.py dashboard.html devices.example.yaml requirements.txt /opt/broadcast-net-monitor/
+sudo /opt/broadcast-net-monitor/.venv/bin/pip install -r /opt/broadcast-net-monitor/requirements.txt
+sudo install -m 644 broadcast-net-monitor.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start broadcast-net-monitor
+sudo systemctl status broadcast-net-monitor --no-pager
+```
+
+Keep the backup path for rollback. The restart loads the new dashboard and updates the existing database schema. If you use a custom configuration or history path, back up and keep using those paths.
 
 ## License
 
