@@ -19,3 +19,12 @@ devices:
   - name: Audio console
     host: 192.0.2.50
     group: Audio
+
+# Optional SNMP example: add this mapping to an existing device.
+# Keep credentials in a private snmp.conf inside profile_dir.
+#    snmp:
+#      profile_dir: /etc/broadcast-net-monitor/snmp/core-switch
+#      port: 161
+#      oids:
+#        System name: ".1.3.6.1.2.1.1.5.0"
+#        Uplink status (ifIndex 1): ".1.3.6.1.2.1.2.2.1.8.1"

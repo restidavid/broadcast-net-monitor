@@ -7,7 +7,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import sqlite3
@@ -45,6 +47,27 @@ def load_config(path):
         names.add(device["name"])
         if "port" in device and (type(device["port"]) is not int or not 1 <= device["port"] <= 65535):
             raise ValueError("TCP port must be an integer from 1 to 65535")
+        if "snmp" in device:
+            settings = device["snmp"]
+            if not isinstance(settings, dict):
+                raise ValueError("SNMP settings must be a mapping")
+            profile = settings.get("profile_dir")
+            if not isinstance(profile, str) or not profile.strip() or ":" in profile:
+                raise ValueError("SNMP requires one profile_dir containing snmp.conf")
+            settings["profile_dir"] = str((path.parent / profile).resolve())
+            port = settings.get("port", 161)
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError("SNMP port must be an integer from 1 to 65535")
+            settings["port"] = port
+            oids = settings.setdefault("oids", {"System name": ".1.3.6.1.2.1.1.5.0"})
+            if not isinstance(oids, dict) or not 1 <= len(oids) <= 8 or any(
+                not isinstance(label, str) or not label.strip() or not isinstance(oid, str)
+                or not re.fullmatch(r"\.?[0-2](\.[0-9]+)+", oid)
+                for label, oid in oids.items()
+            ):
+                raise ValueError("SNMP requires 1–8 named numeric OIDs")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", device["host"]):
+                raise ValueError("SNMP host must be an IPv4 address or DNS name")
     return config
 
 
@@ -88,6 +111,29 @@ def discovered(devices):
     })
 
 
+def read_snmp(device, oid):
+    settings = device["snmp"]
+    if not (Path(settings["profile_dir"]) / "snmp.conf").is_file():
+        return "error", "SNMP profile unavailable"
+    target = f'udp:{device["host"]}:{settings["port"]}'
+    try:
+        result = subprocess.run(
+            ["snmpget", "-r", "0", "-t", "2", "-Ov", target, "." + oid.lstrip(".")],
+            env={**os.environ, "SNMPCONFPATH": settings["profile_dir"], "LC_ALL": "C"},
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4,
+        )
+    except subprocess.TimeoutExpired:
+        return "error", "SNMP query timed out"
+    except OSError:
+        return "error", "SNMP client unavailable"
+    value = result.stdout.strip()
+    if result.returncode:
+        return "error", "SNMP query timed out" if "Timeout:" in result.stderr else "SNMP query failed"
+    if not value or value.startswith(("No Such Object", "No Such Instance", "End of MIB")):
+        return "error", "OID unavailable on this device"
+    return "value", value[:512]
+
+
 class Monitor:
     def __init__(self, config, demo, history_path=None):
         self.config = config
@@ -97,6 +143,8 @@ class Monitor:
         self.history_path = history_path
         self.events = deque(maxlen=100)
         self.history_error = False
+        self.snmp_events = deque(maxlen=200)
+        self.snmp_latest = {}
         self.incidents = deque(maxlen=100)
         self.open_incidents = {}
         if history_path is not None:
@@ -107,6 +155,14 @@ class Monitor:
                 )""")
                 events = db.execute("SELECT at, name, status FROM events ORDER BY id DESC LIMIT 100")
                 self.events.extend(dict(zip(("at", "name", "status"), row)) for row in events)
+                db.execute("""CREATE TABLE IF NOT EXISTS snmp_events (
+                    id INTEGER PRIMARY KEY, at TEXT NOT NULL, name TEXT NOT NULL,
+                    metric TEXT NOT NULL, status TEXT NOT NULL, value TEXT NOT NULL
+                )""")
+                rows = db.execute("SELECT at, name, metric, status, value FROM snmp_events ORDER BY id DESC LIMIT 200")
+                for at, name, metric, status, value in rows:
+                    self.snmp_events.append({"at": at, "name": name, "metric": metric, "status": status, "value": value})
+                    self.snmp_latest.setdefault((name, metric), (status, value))
                 db.execute("""CREATE TABLE IF NOT EXISTS incidents (
                     id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                     started TEXT NOT NULL, recovered TEXT
@@ -127,7 +183,8 @@ class Monitor:
                     else:
                         self.incidents.append(incident)
         self.devices = {
-            device["name"]: dict(device, status="pending", misses=0, ms=None, checked=None)
+            device["name"]: dict({key: value for key, value in device.items() if key != "snmp"},
+                                 status="pending", misses=0, ms=None, checked=None)
             for device in config["devices"]
         }
         self.latency = {name: deque(maxlen=60) for name in self.devices}
@@ -138,6 +195,7 @@ class Monitor:
             return {"devices": [dict(device) for device in self.devices.values()],
                     "events": list(self.events), "updated": self.updated, "demo": self.demo,
                     "history_error": self.history_error,
+                    "snmp_events": list(self.snmp_events),
                     "latency": {name: list(samples) for name, samples in self.latency.items()},
                     "incidents": [dict(item) for item in self.open_incidents.values()]
                     + list(self.incidents)}
@@ -181,6 +239,44 @@ class Monitor:
                     self.history_error = True
             self.events.appendleft(event)
 
+    def record_snmp(self, name, metric, status, value):
+        key = (name, metric)
+        with self.lock:
+            if self.snmp_latest.get(key) == (status, value):
+                return
+            event = {"at": timestamp(), "name": name, "metric": metric, "status": status, "value": value}
+            if self.history_path is not None:
+                try:
+                    with closing(sqlite3.connect(self.history_path)) as db, db:
+                        db.execute("""INSERT INTO snmp_events (at, name, metric, status, value)
+                                      VALUES (:at, :name, :metric, :status, :value)""", event)
+                        db.execute("DELETE FROM snmp_events WHERE id <= (SELECT MAX(id) FROM snmp_events) - 200")
+                except sqlite3.Error:
+                    self.history_error = True
+            self.snmp_latest[key] = (status, value)
+            self.snmp_events.appendleft(event)
+
+    def run_snmp(self):
+        if self.demo:
+            name = "Core switch"
+            for status, value in [("value", "up(1)"), ("value", "down(2)"), ("value", "up(1)")]:
+                self.record_snmp(name, "Uplink operational status", status, value)
+            return
+        targets = [(device, metric, oid) for device in self.config["devices"]
+                   if "snmp" in device for metric, oid in device["snmp"]["oids"].items()]
+
+        def poll(target):
+            device, metric, oid = target
+            if not self.stop.is_set():
+                self.record_snmp(device["name"], metric, *read_snmp(device, oid))
+
+        with ThreadPoolExecutor(max_workers=self.config["workers"]) as executor:
+            while not self.stop.is_set():
+                started = monotonic()
+                for _ in executor.map(poll, targets):
+                    pass
+                self.stop.wait(max(0, self.config["snmp_interval"] - (monotonic() - started)))
+
     def run(self):
         cycle = 0
         devices = self.config["devices"]
@@ -220,6 +316,8 @@ def main():
         if args.discover:
             print(yaml.safe_dump({"candidates": discovered(config["devices"])}, sort_keys=False), end="")
             return
+        if not args.demo and any("snmp" in device for device in config["devices"]) and not shutil.which("snmpget"):
+            parser.error("SNMP checks require the Net-SNMP snmpget client")
         if not args.demo and any("port" not in device for device in config["devices"]) and not shutil.which("ping"):
             parser.error("ICMP checks require Linux iputils-ping")
     except (OSError, ValueError, yaml.YAMLError, subprocess.SubprocessError) as exc:
@@ -269,6 +367,10 @@ def main():
         with ThreadingHTTPServer((args.listen, args.port), Handler) as server:
             worker = Thread(target=monitor.run)
             worker.start()
+            snmp_worker = None
+            if args.demo or any("snmp" in device for device in config["devices"]):
+                snmp_worker = Thread(target=monitor.run_snmp)
+                snmp_worker.start()
             print(f"Dashboard listening on {args.listen}:{server.server_port}", flush=True)
             try:
                 server.serve_forever()
@@ -277,6 +379,8 @@ def main():
             finally:
                 monitor.stop.set()
                 worker.join()
+                if snmp_worker is not None:
+                    snmp_worker.join()
     except OSError as exc:
         parser.error(str(exc))
 

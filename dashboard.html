@@ -101,6 +101,16 @@ time { color: var(--muted); margin-right: 12px; }
 <ul id="neighbors"></ul>
 </section>
 <section>
+<div class="toolbar"><h2>SNMP logs</h2>
+<label>Device<select id="snmp-device"><option value="">All devices</option></select></label></div>
+<div class="scroll history" tabindex="0" role="region" aria-label="SNMP logs">
+<table>
+<thead><tr><th scope="col">Time</th><th scope="col">Device</th><th scope="col">Metric</th><th scope="col">Result</th></tr></thead>
+<tbody id="snmp-events"></tbody>
+</table>
+</div>
+</section>
+<section>
 <div class="toolbar"><h2>Status history</h2><p id="history-warning" role="status"></p></div>
 <div class="scroll history" tabindex="0" role="region" aria-label="Status events"><ol id="events"></ol></div>
 </section>
@@ -222,6 +232,34 @@ function renderIncidents() {
 
 byId('incident-device').addEventListener('change', () => { if (latest) renderIncidents(); });
 
+function renderSnmp() {
+    const events = latest.snmp_events ?? [];
+    const select = byId('snmp-device');
+    const names = [...new Set(events.map(event => event.name))].sort();
+    if (JSON.stringify(names) !== JSON.stringify(Array.from(select.options).slice(1).map(option => option.value))) {
+        const selected = select.value;
+        select.replaceChildren(new Option('All devices', ''), ...names.map(name => new Option(name, name)));
+        if (names.includes(selected)) select.value = selected;
+    }
+    const rows = events.filter(event => !select.value || event.name === select.value).map(event => {
+        const row = element('tr', '');
+        row.append(element('td', new Date(event.at).toLocaleString()),
+            element('td', event.name), element('td', event.metric),
+            element('td', event.value, event.status === 'error' ? 'error' : ''));
+        return row;
+    });
+    if (!rows.length) {
+        const row = element('tr', '');
+        const cell = element('td', 'No SNMP events recorded');
+        cell.colSpan = 4;
+        row.append(cell);
+        rows.push(row);
+    }
+    byId('snmp-events').replaceChildren(...rows);
+}
+
+byId('snmp-device').addEventListener('change', () => { if (latest) renderSnmp(); });
+
 function render(data) {
     latest = data;
     const configured = new Set(data.devices.map(device => device.name));
@@ -251,6 +289,7 @@ function render(data) {
     }));
     renderDevices();
     renderIncidents();
+    renderSnmp();
     byId('history-warning').textContent = data.history_error ? 'Some events could not be saved' : '';
     const events = data.events.map(event => {
         const row = element('li', '');

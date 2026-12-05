@@ -41,6 +41,37 @@ Select a device under **Device incidents** to see when an outage was confirmed, 
 
 The selected device also shows the last 60 checks as a latency trend. Failed checks leave gaps and trend data resets on restart. In **Local neighbors**, use **Read neighbor table** to review unconfigured IPv4 addresses the Linux host already knows. Discovery is passive and adding a device still requires editing the YAML configuration. Demo mode uses sample neighbors.
 
+## SNMP logs
+
+Install the optional Net-SNMP client on Debian or Raspberry Pi OS with `sudo apt install snmp`. Enable read-only SNMP on the device and add a mapping under its entry in `devices.yaml`:
+
+```yaml
+snmp:
+  profile_dir: /etc/broadcast-net-monitor/snmp/core-switch
+  port: 161
+  oids:
+    System name: ".1.3.6.1.2.1.1.5.0"
+    Uplink status (ifIndex 1): ".1.3.6.1.2.1.2.2.1.8.1"
+```
+
+Use the actual interface index from the device. The monitor accepts up to eight scalar or indexed numeric OIDs per device and uses System name by default. Set the top-level `snmp_interval` in seconds to change the default of 60. SNMP polling runs separately from reachability checks.
+
+Create a private `snmp.conf` in the profile directory. For SNMPv3, use the device's read-only user and matching algorithms:
+
+```ini
+defVersion 3
+defSecurityName monitor
+defSecurityLevel authPriv
+defAuthType SHA
+defAuthPassphrase REPLACE_WITH_AUTH_PASSPHRASE
+defPrivType AES
+defPrivPassphrase REPLACE_WITH_PRIV_PASSPHRASE
+```
+
+For legacy devices using v2c, use `defVersion 2c` and `defCommunity` with a read-only community on a trusted management network. Profile paths can be absolute or relative to the YAML file. Restrict profile access to the service account or its group, and keep profiles outside the source tree.
+
+**SNMP logs** shows the initial value, changes, errors, and return to successful reads. Repeating the same result does not add a new entry. SQLite retains the latest 200 SNMP events separately from status changes. The demo shows sample interface events. This release polls configured OIDs using SNMP GET. Traps, syslog, and device-native logs require separate integrations.
+
 ## Run at boot with systemd
 
 From the extracted project directory after configuring your real targets:
