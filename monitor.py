@@ -1,6 +1,7 @@
 """Local reachability monitor for Linux and Raspberry Pi."""
 import argparse
 from collections import deque
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,6 +10,7 @@ import json
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import subprocess
 from threading import Event, Lock, Thread
 from time import monotonic
@@ -87,12 +89,22 @@ def discovered(devices):
 
 
 class Monitor:
-    def __init__(self, config, demo):
+    def __init__(self, config, demo, history_path=None):
         self.config = config
         self.demo = demo
         self.lock = Lock()
         self.stop = Event()
+        self.history_path = history_path
         self.events = deque(maxlen=100)
+        self.history_error = False
+        if history_path is not None:
+            with closing(sqlite3.connect(history_path)) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY, at TEXT NOT NULL,
+                    name TEXT NOT NULL, status TEXT NOT NULL
+                )""")
+                events = db.execute("SELECT at, name, status FROM events ORDER BY id DESC LIMIT 100")
+                self.events.extend(dict(zip(("at", "name", "status"), row)) for row in events)
         self.devices = {
             device["name"]: dict(device, status="pending", misses=0, ms=None, checked=None)
             for device in config["devices"]
@@ -102,7 +114,8 @@ class Monitor:
     def snapshot(self):
         with self.lock:
             return {"devices": [dict(device) for device in self.devices.values()],
-                    "events": list(self.events), "updated": self.updated, "demo": self.demo}
+                    "events": list(self.events), "updated": self.updated, "demo": self.demo,
+                    "history_error": self.history_error}
 
     def record(self, name, outcome, ms):
         device = self.devices[name]
@@ -116,7 +129,15 @@ class Monitor:
             device["status"] = "offline" if device["misses"] >= self.config["failures"] else "checking"
         device.update(ms=ms, checked=timestamp())
         if device["status"] != previous and device["status"] in ("online", "offline", "error"):
-            self.events.appendleft({"at": device["checked"], "name": name, "status": device["status"]})
+            event = {"at": device["checked"], "name": name, "status": device["status"]}
+            if self.history_path is not None:
+                try:
+                    with closing(sqlite3.connect(self.history_path)) as db, db:
+                        db.execute("INSERT INTO events (at, name, status) VALUES (:at, :name, :status)", event)
+                        db.execute("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - 100")
+                except sqlite3.Error:
+                    self.history_error = True
+            self.events.appendleft(event)
 
     def run(self):
         cycle = 0
@@ -144,6 +165,7 @@ class Monitor:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("devices.yaml"))
+    parser.add_argument("--history", type=Path, help="SQLite history path (default: beside the config file)")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     mode = parser.add_mutually_exclusive_group()
@@ -161,7 +183,11 @@ def main():
     except (OSError, ValueError, yaml.YAMLError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
 
-    monitor = Monitor(config, args.demo)
+    history_path = None if args.demo else (args.history or args.config.with_name("history.sqlite3"))
+    try:
+        monitor = Monitor(config, args.demo, history_path)
+    except sqlite3.Error as exc:
+        parser.error(f"Cannot open event history: {exc}")
     dashboard = (root / "dashboard.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):

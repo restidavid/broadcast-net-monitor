@@ -31,6 +31,12 @@ Use `--discover` to print IPv4 candidates from the Linux neighbor table. It sees
 
 The dashboard and JSON endpoint are read-only and listen on localhost by default. For remote access from a laptop, run `ssh -L 8080:127.0.0.1:8080 user@raspberrypi` and then open http://127.0.0.1:8080 on the laptop. A custom bind is available through `--listen` for trusted management networks. The app has no login or TLS. Distribute sample settings only.
 
+## Dashboard and history
+
+Find devices by name or host and combine the search with group and status filters. The summary shows totals across all devices.
+
+The most recent 100 status changes are stored in SQLite beside the configuration file. Use `--history /path/to/history.sqlite3` to choose a different writable location. Demo events stay in memory and are discarded when the demo stops.
+
 ## Run at boot with systemd
 
 From the extracted project directory after configuring your real targets:
@@ -47,7 +53,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now broadcast-net-monitor
 ```
 
-Check service logs with `journalctl -u broadcast-net-monitor`. If it reports probe errors for ICMP, verify the service user can run `ping` on the target OS. For configuration changes, edit `/etc/broadcast-net-monitor/devices.yaml` and restart the service. Recent status changes are kept in memory and reset on restart.
+Check service logs with `journalctl -u broadcast-net-monitor`. If it reports probe errors for ICMP, verify the service user can run `ping` on the target OS. For configuration changes, edit `/etc/broadcast-net-monitor/devices.yaml` and restart the service. The service stores its last 100 status changes in /var/lib/broadcast-net-monitor/history.sqlite3.
 
 ## License
 

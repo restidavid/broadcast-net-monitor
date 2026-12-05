@@ -4,8 +4,9 @@ After=network.target
 
 [Service]
 User=broadcast-monitor
+StateDirectory=broadcast-net-monitor
 WorkingDirectory=/opt/broadcast-net-monitor
-ExecStart=/opt/broadcast-net-monitor/.venv/bin/python /opt/broadcast-net-monitor/monitor.py --config /etc/broadcast-net-monitor/devices.yaml
+ExecStart=/opt/broadcast-net-monitor/.venv/bin/python /opt/broadcast-net-monitor/monitor.py --config /etc/broadcast-net-monitor/devices.yaml --history /var/lib/broadcast-net-monitor/history.sqlite3
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGINT
