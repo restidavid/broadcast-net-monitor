@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broadcast Network Monitor</title>
+<style>
+:root {
+    color-scheme: dark;
+    font-family: Inter, system-ui, sans-serif;
+    color: #eef5fa;
+    background: #0b141d;
+    --surface: #121f2b;
+    --line: #324659;
+    --muted: #bacbd8;
+    --accent: #52c9fa;
+    --online: #7ce2ab;
+    --offline: #ffa4a4;
+    --warning: #f5d381;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1240px; margin: auto; padding: clamp(16px, 4vw, 48px); }
+header { border-bottom: 1px solid var(--line); padding: 8px 0 20px; }
+h1 { font: 900 clamp(24px, 4vw, 38px)/1.2 Barlow, system-ui, sans-serif; margin: 8px 0; }
+h2 { font-size: 16px; margin: 0; }
+p { margin: 0; color: var(--muted); }
+#connection { font-size: 13px; }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 20px 0; }
+.summary > span { border: 1px solid var(--line); background: var(--surface); padding: 12px; border-radius: 8px; font-size: 13px; }
+.summary strong { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+section { margin-bottom: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
+label { font-size: 13px; }
+select { margin-left: 8px; padding: 6px; background: #0b141d; color: inherit; border: 1px solid #6f879b; border-radius: 4px; font: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scroll { overflow: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; white-space: nowrap; }
+th, td { padding: 10px 16px; border-top: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; background: #192b3a; }
+td:nth-child(3), td:nth-child(5), time { font-family: ui-monospace, monospace; }
+.online { color: var(--online); }
+.offline, .error { color: var(--offline); }
+.checking { color: var(--warning); }
+.pending { color: var(--muted); }
+td.online::before, td.offline::before, td.error::before, td.checking::before, td.pending::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: currentColor;
+}
+ol { list-style: none; padding: 0; margin: 0; }
+li { padding: 8px 16px; border-top: 1px solid var(--line); font-size: 13px; }
+time { color: var(--muted); margin-right: 12px; }
+</style>
+<main>
+<header>
+<h1>Broadcast Network Monitor</h1>
+<p id="connection" role="status">Connecting…</p>
+</header>
+<div class="summary" id="summary"></div>
+<section>
+<div class="toolbar"><h2>Devices</h2><label>Group<select id="group"><option value="">All groups</option></select></label></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Device table"><table>
+<thead><tr><th scope="col">Device</th><th scope="col">Group</th><th scope="col">Target</th><th scope="col">Status</th><th scope="col">Latency</th></tr></thead>
+<tbody id="devices"></tbody>
+</table></div>
+</section>
+<section>
+<div class="toolbar"><h2>Recent status changes</h2></div>
+<ol id="events"></ol>
+</section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const labels = {online:'Online', offline:'Offline', checking:'Retrying', pending:'Pending', error:'Probe error'};
+let latest;
+
+function element(tag, value, className = '') {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    node.className = className;
+    return node;
+}
+
+function renderDevices() {
+    const selected = byId('group').value;
+    const rows = latest.devices.filter(device => !selected || device.group === selected).map(device => {
+        const target = device.port ? device.host + ':' + device.port : device.host;
+        const row = element('tr', '');
+        row.append(element('td', device.name), element('td', device.group),
+            element('td', target), element('td', labels[device.status], device.status),
+            element('td', device.ms === null ? '—' : device.ms.toFixed(2) + ' ms'));
+        return row;
+    });
+    if (!rows.length) {
+        const row = element('tr', '');
+        const cell = element('td', 'No devices configured');
+        cell.colSpan = 5;
+        row.append(cell);
+        rows.push(row);
+    }
+    byId('devices').replaceChildren(...rows);
+}
+
+function render(data) {
+    latest = data;
+    const status = data.updated ? 'Last check ' + new Date(data.updated).toLocaleTimeString() : 'Waiting for first check';
+    byId('connection').textContent = data.demo ? 'Demo · ' + status : status;
+    const groups = [...new Set(data.devices.map(device => device.group))].sort();
+    const select = byId('group');
+    const selected = select.value;
+    if (JSON.stringify(groups) !== JSON.stringify(Array.from(select.options).slice(1).map(option => option.value))) {
+        select.replaceChildren(new Option('All groups', ''), ...groups.map(group => new Option(group, group)));
+        if (groups.includes(selected)) select.value = selected;
+    }
+    byId('summary').replaceChildren(...Object.entries(labels).map(([key, label]) => {
+        const count = data.devices.filter(device => device.status === key).length;
+        const metric = element('span', '', key);
+        metric.append(element('strong', count), document.createTextNode(label));
+        return metric;
+    }));
+    renderDevices();
+    const events = data.events.slice(0, 12).map(event => {
+        const row = element('li', '');
+        row.append(element('time', new Date(event.at).toLocaleTimeString()),
+            element('span', event.name + ' · ' + labels[event.status], event.status));
+        return row;
+    });
+    byId('events').replaceChildren(...(events.length ? events : [element('li', 'No status changes yet')]));
+}
+
+byId('group').addEventListener('change', () => { if (latest) renderDevices(); });
+async function refresh() {
+    try {
+        const response = await fetch('/api/status', {signal: AbortSignal.timeout(4000)});
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        render(await response.json());
+    } catch {
+        byId('connection').textContent = 'Monitor unavailable · displayed data may be stale';
+    } finally {
+        setTimeout(refresh, 2000);
+    }
+}
+refresh();
+</script>
+</html>

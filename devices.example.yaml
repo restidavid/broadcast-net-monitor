@@ -1,0 +1,21 @@
+interval: 5
+timeout: 1
+failures: 3
+workers: 8
+devices:
+  - name: Core switch
+    host: 192.0.2.10
+    group: Network
+  - name: Production switcher
+    host: 192.0.2.20
+    group: Video
+  - name: Encoder web interface
+    host: 192.0.2.30
+    group: Video
+    port: 443
+  - name: Replay workstation
+    host: 192.0.2.40
+    group: Replay
+  - name: Audio console
+    host: 192.0.2.50
+    group: Audio

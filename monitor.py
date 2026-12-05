@@ -1,0 +1,206 @@
+"""Local reachability monitor for Linux and Raspberry Pi."""
+import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
+import json
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+from threading import Event, Lock, Thread
+from time import monotonic
+
+import yaml
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def load_config(path):
+    config = yaml.safe_load(path.read_text())
+    if not isinstance(config, dict) or not isinstance(config.get("devices"), list):
+        raise ValueError("Config must have a devices list")
+    for key, default, low, high in [
+        ("interval", 5, 1, 3600), ("timeout", 1, 1, 10),
+        ("failures", 3, 1, 20), ("workers", 8, 1, 32),
+    ]:
+        config.setdefault(key, default)
+        if type(config[key]) is not int or not low <= config[key] <= high:
+            raise ValueError(f"{key} must be an integer from {low} to {high}")
+    names = set()
+    for device in config["devices"]:
+        if not isinstance(device, dict):
+            raise ValueError("Each device must be an object")
+        for key in ("name", "host", "group"):
+            if not isinstance(device.get(key), str) or not device[key].strip():
+                raise ValueError(f"Device requires a nonempty {key}")
+        if device["name"] in names or device["host"].startswith("-"):
+            raise ValueError("Device names must be unique and hosts cannot start with '-'")
+        names.add(device["name"])
+        if "port" in device and (type(device["port"]) is not int or not 1 <= device["port"] <= 65535):
+            raise ValueError("TCP port must be an integer from 1 to 65535")
+    return config
+
+
+def probe(device, timeout):
+    started = monotonic()
+    try:
+        if "port" in device:
+            with socket.create_connection((device["host"], device["port"]), timeout):
+                pass
+        else:
+            ping = subprocess.run(
+                ["ping", "-n", "-c", "1", "-W", str(timeout), "--", device["host"]],
+                capture_output=True, text=True, timeout=timeout + 1, check=False,
+            )
+            if ping.returncode > 1:
+                return "error", None
+            if ping.returncode == 1:
+                return "miss", None
+            # Linux iputils reports the network RTT in its summary.
+            summary = next((line for line in ping.stdout.splitlines() if line.startswith("rtt ")), "")
+            if summary:
+                return "ok", round(float(summary.split(" = ")[1].split("/")[1]), 2)
+            return "ok", None
+    except subprocess.TimeoutExpired:
+        return "error", None
+    except socket.gaierror:
+        return "error", None
+    except OSError:
+        return ("miss" if "port" in device else "error"), None
+    return "ok", round((monotonic() - started) * 1000, 2)
+
+
+def discovered(devices):
+    neighbors = subprocess.run(["ip", "-j", "-4", "neigh", "show"], check=True,
+                               capture_output=True, timeout=3)
+    known = {device["host"] for device in devices}
+    return sorted({
+        str(IPv4Address(row["dst"])) for row in json.loads(neighbors.stdout)
+        if row.get("lladdr") and row["dst"] not in known
+        and set(row.get("state", ())) & {"REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT"}
+    })
+
+
+class Monitor:
+    def __init__(self, config, demo):
+        self.config = config
+        self.demo = demo
+        self.lock = Lock()
+        self.stop = Event()
+        self.events = deque(maxlen=100)
+        self.devices = {
+            device["name"]: dict(device, status="pending", misses=0, ms=None, checked=None)
+            for device in config["devices"]
+        }
+        self.updated = None
+
+    def snapshot(self):
+        with self.lock:
+            return {"devices": [dict(device) for device in self.devices.values()],
+                    "events": list(self.events), "updated": self.updated, "demo": self.demo}
+
+    def record(self, name, outcome, ms):
+        device = self.devices[name]
+        previous = device["status"]
+        if outcome == "ok":
+            device.update(status="online", misses=0)
+        elif outcome == "error":
+            device.update(status="error", misses=0)
+        else:
+            device["misses"] += 1
+            device["status"] = "offline" if device["misses"] >= self.config["failures"] else "checking"
+        device.update(ms=ms, checked=timestamp())
+        if device["status"] != previous and device["status"] in ("online", "offline", "error"):
+            self.events.appendleft({"at": device["checked"], "name": name, "status": device["status"]})
+
+    def run(self):
+        cycle = 0
+        devices = self.config["devices"]
+        with ThreadPoolExecutor(max_workers=self.config["workers"]) as executor:
+            while not self.stop.is_set():
+                started = monotonic()
+                if self.demo:
+                    results = [
+                        ("miss", None) if i == len(devices) - 1 and cycle % 12 < 6
+                        else ("ok", round(0.4 + i * 0.72 + (cycle % 4) * 0.12, 2))
+                        for i, _ in enumerate(devices)
+                    ]
+                else:
+                    results = executor.map(lambda device: probe(device, self.config["timeout"]), devices)
+                results = list(results)
+                with self.lock:
+                    for device, (outcome, ms) in zip(devices, results):
+                        self.record(device["name"], outcome, ms)
+                    self.updated = timestamp()
+                cycle += 1
+                self.stop.wait(max(0, self.config["interval"] - (monotonic() - started)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=Path("devices.yaml"))
+    parser.add_argument("--listen", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true")
+    mode.add_argument("--discover", action="store_true")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parent
+    try:
+        config = load_config(root / "devices.example.yaml" if args.demo else args.config)
+        if args.discover:
+            print(yaml.safe_dump({"candidates": discovered(config["devices"])}, sort_keys=False), end="")
+            return
+        if not args.demo and any("port" not in device for device in config["devices"]) and not shutil.which("ping"):
+            parser.error("ICMP checks require Linux iputils-ping")
+    except (OSError, ValueError, yaml.YAMLError, subprocess.SubprocessError) as exc:
+        parser.error(str(exc))
+
+    monitor = Monitor(config, args.demo)
+    dashboard = (root / "dashboard.html").read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/api/status":
+                body = json.dumps(monitor.snapshot()).encode()
+                content_type = "application/json"
+            elif self.path == "/":
+                body = dashboard
+                content_type = "text/html; charset=utf-8"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_request(self, code="-", size="-"):
+            # Poll requests are expected and would fill the system journal.
+            pass
+
+    try:
+        with ThreadingHTTPServer((args.listen, args.port), Handler) as server:
+            worker = Thread(target=monitor.run)
+            worker.start()
+            print(f"Dashboard listening on {args.listen}:{server.server_port}", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                monitor.stop.set()
+                worker.join()
+    except OSError as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

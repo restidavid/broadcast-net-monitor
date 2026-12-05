@@ -1,0 +1,14 @@
+[Unit]
+Description=Broadcast Network Monitor
+After=network.target
+
+[Service]
+User=broadcast-monitor
+WorkingDirectory=/opt/broadcast-net-monitor
+ExecStart=/opt/broadcast-net-monitor/.venv/bin/python /opt/broadcast-net-monitor/monitor.py --config /etc/broadcast-net-monitor/devices.yaml
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

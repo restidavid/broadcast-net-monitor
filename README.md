@@ -1,0 +1,54 @@
+# Broadcast Network Monitor
+
+Lightweight reachability dashboard for a Raspberry Pi or Linux host on a broadcast network. Group switches, encoders, replay stations and audio gear by role. Checks run in parallel, and a configurable retry count filters brief interruptions.
+
+## Try the demo
+
+On Raspberry Pi OS or Debian:
+
+```sh
+sudo apt install python3-venv iputils-ping iproute2
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python monitor.py --demo
+```
+
+Open http://127.0.0.1:8080. The demo simulates failures and recovery without contacting any devices.
+
+## Monitor your devices
+
+```sh
+cp devices.example.yaml devices.yaml
+```
+
+Replace the documentation IPs in `devices.yaml` with the addresses reachable from the monitor host. Each device needs a unique `name`, a `host` and a `group`. Add a `port` to test TCP connectivity instead of ICMP. Latency is ping RTT for ICMP and connection setup time for TCP. A responding port confirms connectivity to the listener. Stream quality and application health require their own checks.
+
+```sh
+.venv/bin/python monitor.py
+```
+
+Use `--discover` to print IPv4 candidates from the Linux neighbor table. It sees addresses already learned on local links and does not actively scan. Review candidates and add the desired devices to your YAML. Restart after editing the config.
+
+The dashboard and JSON endpoint are read-only and listen on localhost by default. For remote access from a laptop, run `ssh -L 8080:127.0.0.1:8080 user@raspberrypi` and then open http://127.0.0.1:8080 on the laptop. A custom bind is available through `--listen` for trusted management networks. The app has no login or TLS. Distribute sample settings only.
+
+## Run at boot with systemd
+
+From the extracted project directory after configuring your real targets:
+
+```sh
+sudo useradd --system --no-create-home broadcast-monitor
+sudo install -d /opt/broadcast-net-monitor /etc/broadcast-net-monitor
+sudo install -m 644 monitor.py dashboard.html devices.example.yaml requirements.txt /opt/broadcast-net-monitor/
+sudo install -o root -g broadcast-monitor -m 640 devices.yaml /etc/broadcast-net-monitor/devices.yaml
+sudo python3 -m venv /opt/broadcast-net-monitor/.venv
+sudo /opt/broadcast-net-monitor/.venv/bin/pip install -r /opt/broadcast-net-monitor/requirements.txt
+sudo install -m 644 broadcast-net-monitor.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now broadcast-net-monitor
+```
+
+Check service logs with `journalctl -u broadcast-net-monitor`. If it reports probe errors for ICMP, verify the service user can run `ping` on the target OS. For configuration changes, edit `/etc/broadcast-net-monitor/devices.yaml` and restart the service. Recent status changes are kept in memory and reset on restart.
+
+## License
+
+MIT.
