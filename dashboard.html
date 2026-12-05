@@ -47,6 +47,8 @@ td.online::before, td.offline::before, td.error::before, td.checking::before, td
     content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: currentColor;
 }
 .history { max-height: 280px; }
+#incident-alert { padding-top: 8px; font-size: 13px; }
+#device-summary { padding: 0 16px 12px; font-size: 13px; }
 ol { list-style: none; padding: 0; margin: 0; }
 li { padding: 8px 16px; border-top: 1px solid var(--line); font-size: 13px; }
 time { color: var(--muted); margin-right: 12px; }
@@ -55,6 +57,7 @@ time { color: var(--muted); margin-right: 12px; }
 <header>
 <h1>Broadcast Network Monitor</h1>
 <p id="connection" role="status">Connecting…</p>
+<p id="incident-alert" role="status" hidden></p>
 </header>
 <div class="summary" id="summary"></div>
 <section>
@@ -70,6 +73,17 @@ time { color: var(--muted); margin-right: 12px; }
 <thead><tr><th scope="col">Device</th><th scope="col">Group</th><th scope="col">Target</th><th scope="col">Status</th><th scope="col">Latency</th></tr></thead>
 <tbody id="devices"></tbody>
 </table></div>
+</section>
+<section>
+<div class="toolbar"><h2>Device incidents</h2>
+<label>Device<select id="incident-device"><option value="">Select a device</option></select></label></div>
+<p id="device-summary">Select a device to see outages and recoveries.</p>
+<div class="scroll history" tabindex="0" role="region" aria-label="Device incidents">
+<table>
+<thead><tr><th scope="col">Offline since</th><th scope="col">Recovered</th><th scope="col">Duration</th></tr></thead>
+<tbody id="incidents"></tbody>
+</table>
+</div>
 </section>
 <section>
 <div class="toolbar"><h2>Status history</h2><p id="history-warning" role="status"></p></div>
@@ -117,8 +131,55 @@ function renderDevices() {
     byId('devices').replaceChildren(...rows);
 }
 
+function renderIncidents() {
+    const select = byId('incident-device');
+    const names = latest.devices.map(device => device.name).sort();
+    if (JSON.stringify(names) !== JSON.stringify(Array.from(select.options).slice(1).map(option => option.value))) {
+        const selected = select.value;
+        select.replaceChildren(new Option('Select a device', ''), ...names.map(name => new Option(name, name)));
+        if (names.includes(selected)) select.value = selected;
+    }
+    const device = latest.devices.find(item => item.name === select.value);
+    const summary = byId('device-summary');
+    const incidents = (latest.incidents ?? []).filter(item => item.name === select.value);
+    incidents.sort((a, b) => b.started.localeCompare(a.started));
+    summary.textContent = device
+        ? [labels[device.status], device.host, device.ms === null ? null : device.ms.toFixed(2) + ' ms'].filter(Boolean).join(' · ')
+        : 'Select a device to see outages and recoveries.';
+    const rows = incidents.map(item => {
+        const end = item.recovered || latest.updated || item.started;
+        const seconds = Math.max(0, Math.floor((Date.parse(end) - Date.parse(item.started)) / 1000));
+        const duration = [Math.floor(seconds / 3600) + 'h', Math.floor(seconds / 60) % 60 + 'm', seconds % 60 + 's'].join(' ');
+        const row = element('tr', '');
+        row.append(element('td', new Date(item.started).toLocaleString()),
+            element('td', item.recovered ? new Date(item.recovered).toLocaleString() : 'Outage open', item.recovered ? '' : 'offline'),
+            element('td', duration));
+        return row;
+    });
+    if (device && !rows.length) {
+        const row = element('tr', '');
+        const cell = element('td', 'No recorded outages');
+        cell.colSpan = 3;
+        row.append(cell);
+        rows.push(row);
+    }
+    byId('incidents').replaceChildren(...rows);
+}
+
+byId('incident-device').addEventListener('change', () => { if (latest) renderIncidents(); });
+
 function render(data) {
     latest = data;
+    const configured = new Set(data.devices.map(device => device.name));
+    const open = (data.incidents ?? []).filter(item => !item.recovered && configured.has(item.name));
+    const recovered = (data.incidents ?? []).find(item => item.recovered && configured.has(item.name));
+    const alert = byId('incident-alert');
+    const message = open.length
+        ? 'Outage open · ' + open.map(item => item.name).join(', ')
+        : recovered ? 'Latest recovery · ' + recovered.name + ' · ' + new Date(recovered.recovered).toLocaleString() : '';
+    alert.hidden = !message;
+    alert.className = open.length ? 'offline' : 'online';
+    if (alert.textContent !== message) alert.textContent = message;
     const status = data.updated ? 'Last check ' + new Date(data.updated).toLocaleTimeString() : 'Waiting for first check';
     byId('connection').textContent = data.demo ? 'Demo · ' + status : status;
     const groups = [...new Set(data.devices.map(device => device.group))].sort();
@@ -135,6 +196,7 @@ function render(data) {
         return metric;
     }));
     renderDevices();
+    renderIncidents();
     byId('history-warning').textContent = data.history_error ? 'Some events could not be saved' : '';
     const events = data.events.map(event => {
         const row = element('li', '');

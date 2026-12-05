@@ -37,6 +37,8 @@ Find devices by name or host and combine the search with group and status filter
 
 The most recent 100 status changes are stored in SQLite beside the configuration file. Use `--history /path/to/history.sqlite3` to choose a different writable location. Demo events stay in memory and are discarded when the demo stops.
 
+Select a device under **Device incidents** to see when an outage was confirmed, when the next successful check was recorded, and the elapsed time. Probe errors and retries leave an open incident open. The monitor retains all open incidents and the last 100 completed incidents in the same SQLite file. Incident tracking starts with v0.3.0. Previously recorded status events remain visible in Status history.
+
 ## Run at boot with systemd
 
 From the extracted project directory after configuring your real targets:

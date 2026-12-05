@@ -97,6 +97,8 @@ class Monitor:
         self.history_path = history_path
         self.events = deque(maxlen=100)
         self.history_error = False
+        self.incidents = deque(maxlen=100)
+        self.open_incidents = {}
         if history_path is not None:
             with closing(sqlite3.connect(history_path)) as db, db:
                 db.execute("""CREATE TABLE IF NOT EXISTS events (
@@ -105,6 +107,25 @@ class Monitor:
                 )""")
                 events = db.execute("SELECT at, name, status FROM events ORDER BY id DESC LIMIT 100")
                 self.events.extend(dict(zip(("at", "name", "status"), row)) for row in events)
+                db.execute("""CREATE TABLE IF NOT EXISTS incidents (
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                    started TEXT NOT NULL, recovered TEXT
+                )""")
+                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS open_incident_per_device
+                              ON incidents(name) WHERE recovered IS NULL""")
+                rows = db.execute("""SELECT name, started, recovered FROM incidents
+                                     WHERE recovered IS NULL
+                                     UNION ALL
+                                     SELECT * FROM (
+                                         SELECT name, started, recovered FROM incidents
+                                         WHERE recovered IS NOT NULL ORDER BY id DESC LIMIT 100
+                                     )""")
+                for name, started, recovered in rows:
+                    incident = {"name": name, "started": started, "recovered": recovered}
+                    if recovered is None:
+                        self.open_incidents[name] = incident
+                    else:
+                        self.incidents.append(incident)
         self.devices = {
             device["name"]: dict(device, status="pending", misses=0, ms=None, checked=None)
             for device in config["devices"]
@@ -115,7 +136,9 @@ class Monitor:
         with self.lock:
             return {"devices": [dict(device) for device in self.devices.values()],
                     "events": list(self.events), "updated": self.updated, "demo": self.demo,
-                    "history_error": self.history_error}
+                    "history_error": self.history_error,
+                    "incidents": [dict(item) for item in self.open_incidents.values()]
+                    + list(self.incidents)}
 
     def record(self, name, outcome, ms):
         device = self.devices[name]
@@ -128,12 +151,28 @@ class Monitor:
             device["misses"] += 1
             device["status"] = "offline" if device["misses"] >= self.config["failures"] else "checking"
         device.update(ms=ms, checked=timestamp())
+        incident = self.open_incidents.get(name)
+        started = device["status"] == "offline" and incident is None
+        recovered = device["status"] == "online" and incident is not None
+        if started:
+            self.open_incidents[name] = {"name": name, "started": device["checked"], "recovered": None}
+        elif recovered:
+            self.incidents.appendleft(dict(self.open_incidents.pop(name), recovered=device["checked"]))
         if device["status"] != previous and device["status"] in ("online", "offline", "error"):
             event = {"at": device["checked"], "name": name, "status": device["status"]}
             if self.history_path is not None:
                 try:
                     with closing(sqlite3.connect(self.history_path)) as db, db:
                         db.execute("INSERT INTO events (at, name, status) VALUES (:at, :name, :status)", event)
+                        if started:
+                            db.execute("INSERT OR IGNORE INTO incidents (name, started) VALUES (?, ?)",
+                                       (name, device["checked"]))
+                        elif recovered:
+                            db.execute("UPDATE incidents SET recovered = ? WHERE name = ? AND recovered IS NULL",
+                                       (device["checked"], name))
+                            db.execute("""DELETE FROM incidents WHERE recovered IS NOT NULL AND id NOT IN (
+                                SELECT id FROM incidents WHERE recovered IS NOT NULL ORDER BY id DESC LIMIT 100
+                            )""")
                         db.execute("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - 100")
                 except sqlite3.Error:
                     self.history_error = True
