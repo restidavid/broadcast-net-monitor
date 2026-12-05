@@ -130,6 +130,7 @@ class Monitor:
             device["name"]: dict(device, status="pending", misses=0, ms=None, checked=None)
             for device in config["devices"]
         }
+        self.latency = {name: deque(maxlen=60) for name in self.devices}
         self.updated = None
 
     def snapshot(self):
@@ -137,6 +138,7 @@ class Monitor:
             return {"devices": [dict(device) for device in self.devices.values()],
                     "events": list(self.events), "updated": self.updated, "demo": self.demo,
                     "history_error": self.history_error,
+                    "latency": {name: list(samples) for name, samples in self.latency.items()},
                     "incidents": [dict(item) for item in self.open_incidents.values()]
                     + list(self.incidents)}
 
@@ -151,6 +153,7 @@ class Monitor:
             device["misses"] += 1
             device["status"] = "offline" if device["misses"] >= self.config["failures"] else "checking"
         device.update(ms=ms, checked=timestamp())
+        self.latency[name].append({"at": device["checked"], "ms": ms})
         incident = self.open_incidents.get(name)
         started = device["status"] == "offline" and incident is None
         recovered = device["status"] == "online" and incident is not None
@@ -233,6 +236,17 @@ def main():
         def do_GET(self):
             if self.path == "/api/status":
                 body = json.dumps(monitor.snapshot()).encode()
+                content_type = "application/json"
+            elif self.path == "/api/neighbors":
+                try:
+                    if monitor.demo:
+                        candidates = ["192.0.2.60", "192.0.2.61"]
+                    else:
+                        candidates = discovered(config["devices"])
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    self.send_error(503, "Linux neighbor table unavailable")
+                    return
+                body = json.dumps({"candidates": candidates, "demo": monitor.demo}).encode()
                 content_type = "application/json"
             elif self.path == "/":
                 body = dashboard

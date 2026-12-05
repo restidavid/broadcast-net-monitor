@@ -48,8 +48,13 @@ td.online::before, td.offline::before, td.error::before, td.checking::before, td
 }
 .history { max-height: 280px; }
 #incident-alert { padding-top: 8px; font-size: 13px; }
+button { font: inherit; color: inherit; background: #192b3a; border: 1px solid #6f879b; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+#latency-panel { padding: 0 16px 12px; }
+#latency-panel h3 { font-size: 14px; margin: 0 0 8px; }
+#latency-chart { display: block; width: 100%; max-width: 720px; height: auto; margin: 8px 0; }
+#neighbor-status { padding: 0 16px 12px; font-size: 13px; }
 #device-summary { padding: 0 16px 12px; font-size: 13px; }
-ol { list-style: none; padding: 0; margin: 0; }
+#neighbors, ol { list-style: none; padding: 0; margin: 0; }
 li { padding: 8px 16px; border-top: 1px solid var(--line); font-size: 13px; }
 time { color: var(--muted); margin-right: 12px; }
 </style>
@@ -78,12 +83,22 @@ time { color: var(--muted); margin-right: 12px; }
 <div class="toolbar"><h2>Device incidents</h2>
 <label>Device<select id="incident-device"><option value="">Select a device</option></select></label></div>
 <p id="device-summary">Select a device to see outages and recoveries.</p>
+<div id="latency-panel" hidden>
+<h3>Latency trend</h3>
+<p id="latency-summary"></p>
+<canvas id="latency-chart" width="720" height="130" aria-hidden="true"></canvas>
+</div>
 <div class="scroll history" tabindex="0" role="region" aria-label="Device incidents">
 <table>
 <thead><tr><th scope="col">Offline since</th><th scope="col">Recovered</th><th scope="col">Duration</th></tr></thead>
 <tbody id="incidents"></tbody>
 </table>
 </div>
+</section>
+<section>
+<div class="toolbar"><h2>Local neighbors</h2><button id="load-neighbors" type="button">Read neighbor table</button></div>
+<p id="neighbor-status" role="status">Review unconfigured IPv4 neighbors already known to this host.</p>
+<ul id="neighbors"></ul>
 </section>
 <section>
 <div class="toolbar"><h2>Status history</h2><p id="history-warning" role="status"></p></div>
@@ -131,6 +146,44 @@ function renderDevices() {
     byId('devices').replaceChildren(...rows);
 }
 
+function renderLatency(device) {
+    byId('latency-panel').hidden = !device;
+    if (!device) return;
+    const samples = latest.latency?.[device.name] ?? [];
+    const values = samples.map(sample => sample.ms).filter(Number.isFinite);
+    byId('latency-summary').textContent = values.length
+        ? `${samples.length} checks · Min ${Math.min(...values).toFixed(2)} ms · Max ${Math.max(...values).toFixed(2)} ms`
+        : 'No latency measurements yet';
+    const chart = byId('latency-chart');
+    chart.hidden = !values.length;
+    const ctx = chart.getContext('2d');
+    ctx.clearRect(0, 0, chart.width, chart.height);
+    if (!values.length) return;
+    const scale = Math.max(1, Math.max(...values));
+    const timestamps = samples.map(sample => Date.parse(sample.at));
+    const duration = Math.max(1, timestamps.at(-1) - timestamps[0]);
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = 2;
+    let previous = null;
+    samples.forEach((sample, index) => {
+        if (!Number.isFinite(sample.ms)) {
+            previous = null;
+            return;
+        }
+        const x = 4 + (timestamps[index] - timestamps[0]) / duration * (chart.width - 8);
+        const y = chart.height - 4 - sample.ms / scale * (chart.height - 8);
+        if (previous) {
+            ctx.beginPath();
+            ctx.moveTo(...previous);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+        }
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+        previous = [x, y];
+    });
+}
+
 function renderIncidents() {
     const select = byId('incident-device');
     const names = latest.devices.map(device => device.name).sort();
@@ -164,6 +217,7 @@ function renderIncidents() {
         rows.push(row);
     }
     byId('incidents').replaceChildren(...rows);
+    renderLatency(device);
 }
 
 byId('incident-device').addEventListener('change', () => { if (latest) renderIncidents(); });
@@ -210,6 +264,27 @@ function render(data) {
 for (const [id, event] of [['search', 'input'], ['group', 'change'], ['status', 'change']]) {
     byId(id).addEventListener(event, () => { if (latest) renderDevices(); });
 }
+byId('load-neighbors').addEventListener('click', async () => {
+    const button = byId('load-neighbors');
+    const status = byId('neighbor-status');
+    button.disabled = true;
+    status.textContent = 'Reading the neighbor table…';
+    byId('neighbors').replaceChildren();
+    try {
+        const response = await fetch('/api/neighbors', {signal: AbortSignal.timeout(4000)});
+        if (!response.ok) throw new Error('Neighbor table unavailable');
+        const {candidates, demo} = await response.json();
+        status.textContent = (demo ? 'Demo · ' : '') + (candidates.length
+            ? `${candidates.length} unconfigured IPv4 neighbors`
+            : 'No unconfigured IPv4 neighbors found');
+        byId('neighbors').replaceChildren(...candidates.map(host => element('li', host)));
+    } catch {
+        status.textContent = 'Neighbor table unavailable. Live discovery requires Linux and iproute2.';
+    } finally {
+        button.disabled = false;
+    }
+});
+
 async function refresh() {
     try {
         const response = await fetch('/api/status', {signal: AbortSignal.timeout(4000)});
